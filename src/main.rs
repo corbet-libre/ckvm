@@ -145,7 +145,7 @@ fn main() -> ExitCode {
                         ids,
                     }),
                     marker: Box::new(FileMarker(
-                        PathBuf::from(&cfg.state_dir).join(format!("{}.owned", d.id)),
+                        PathBuf::from(&state_dir).join(format!("{}.owned", d.id)),
                     )),
                 });
             }
