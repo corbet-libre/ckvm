@@ -31,6 +31,11 @@ $ ckvm pin dell-u4323qe auto
   stuck dark screen).
 * A **pin** keeps the output on and wins over every rule.
 * With no `output` configured (the actuator is `none`) the driver only publishes verdicts and never sends a command.
+* With the actuator `none` and the monitor **unreadable**, the dock's hub decides: on this machine's buses it says `here`,
+  gone it says `elsewhere` (a readable monitor always outranks it). Measured 2026-11-10: a monitor does not answer DDC/CI
+  over a port it is not displaying, so a machine that sees it only on its own port is blind exactly while the KVM is
+  elsewhere, and the hub (which the KVM moves with the video input) is the only positive evidence left. A machine with an
+  actuator keeps the cautious rule above: unreadable and no hub is `unknown`.
 * The output is addressed by **identity** (`make model serial`), as ONE argument: `scrollmsg 'output "Dell Inc. DELL U4323QE DPMH1P3" disable'`.
 
 ## Events, never an interval

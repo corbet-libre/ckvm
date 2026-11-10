@@ -354,6 +354,27 @@ impl Displays {
     /// The display could not be read.
     fn blind(&mut self, env: &Env) {
         let dock = env.dock.present();
+        if env.comp.is_none() {
+            // Actuator none: nothing of ours to undo, and the dock's hub is the only positive evidence. Measured on srv
+            // 2026-11-10: the Dell does not answer DDC/CI (0x37, EIO) over the HDMI input it is NOT displaying, so a
+            // machine that sees the monitor only on its own port is blind exactly while the KVM is elsewhere; the hub
+            // follows the KVM, so its absence from this machine's buses says "elsewhere" (a hub that left is an event,
+            // not a guess, and a readable monitor always outranks it: this branch is reached only while unreadable).
+            // A machine WITH an actuator keeps the cautious rule below: it acts on a positive reading only.
+            self.note("the display cannot be read over DDC; the dock decides");
+            if dock {
+                self.conclude(
+                    Verdict::Here,
+                    "the display is unreadable but the dock is on this machine".into(),
+                );
+            } else {
+                self.conclude(
+                    Verdict::Elsewhere,
+                    "the display is unreadable and the dock's hub is not on this machine".into(),
+                );
+            }
+            return;
+        }
         if !self.owns(env) {
             // Nothing of ours to undo: change nothing. Said once, because a machine whose reading never works
             // would otherwise be silent for ever.
@@ -912,6 +933,78 @@ mod tests {
         let fx = d.check(&env(3000));
         assert_eq!(Rig::verdicts(&fx), vec![Verdict::Here]);
         assert!(!m.0.get());
+    }
+
+    // actuator none, display unreadable: the dock's hub decides (the monitor does not answer DDC/CI on a port it is not showing)
+    #[test]
+    fn without_an_actuator_an_unreadable_display_is_decided_by_the_dock() {
+        let s = Sens::new(&[Unreadable]);
+        let dock = D(Cell::new(false));
+        let m = M(Cell::new(false));
+        let t0 = Instant::now();
+        let mut d = Displays::new(rules());
+        let env = |ms| Env {
+            now: t0 + Duration::from_millis(ms),
+            sensor: &s,
+            comp: None,
+            dock: &dock,
+            marker: &m,
+        };
+        let fx = d.check(&env(0));
+        assert_eq!(
+            Rig::verdicts(&fx),
+            vec![Verdict::Elsewhere],
+            "no hub, no reading: the KVM is elsewhere"
+        );
+        assert!(
+            fx.iter().any(|e| matches!(e, Effect::Verdict { cause, .. } if cause.contains("hub is not on this machine"))),
+            "{fx:?}"
+        );
+        dock.0.set(true);
+        let fx = d.check(&env(1000));
+        assert_eq!(Rig::verdicts(&fx), vec![Verdict::Here], "the hub arrived");
+        dock.0.set(false);
+        let fx = d.check(&env(2000));
+        assert_eq!(Rig::verdicts(&fx), vec![Verdict::Elsewhere], "the hub left");
+        assert!(
+            d.next_deadline().is_none(),
+            "no give-up timer: nothing is held off"
+        );
+        assert!(!m.0.get(), "no marker: nothing of ours");
+    }
+
+    // a readable monitor outranks the hub, also without an actuator
+    #[test]
+    fn without_an_actuator_a_reading_outranks_the_dock() {
+        let s = Sens::new(&[Input(OWN), Unreadable]);
+        let dock = D(Cell::new(false));
+        let m = M(Cell::new(false));
+        let t0 = Instant::now();
+        let mut d = Displays::new(rules());
+        let env = |ms| Env {
+            now: t0 + Duration::from_millis(ms),
+            sensor: &s,
+            comp: None,
+            dock: &dock,
+            marker: &m,
+        };
+        let fx = d.check(&env(0));
+        assert_eq!(Rig::verdicts(&fx), vec![Verdict::Here], "own input, no hub");
+        let fx = d.check(&env(1000));
+        assert_eq!(
+            Rig::verdicts(&fx),
+            vec![Verdict::Elsewhere],
+            "unreadable and no hub"
+        );
+    }
+
+    // a machine WITH an actuator keeps the cautious rule: unreadable and no hub is unknown, never "elsewhere"
+    #[test]
+    fn with_an_actuator_an_unreadable_display_without_a_dock_stays_unknown() {
+        let mut r = Rig::new(&[Unreadable]);
+        let a = r.check(0);
+        assert_eq!(Rig::verdicts(&a), vec![Verdict::Unknown]);
+        assert!(r.cmds().is_empty());
     }
 
     // the evidence behind an unchanged verdict follows the latest reading, silently
