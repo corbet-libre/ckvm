@@ -77,7 +77,8 @@ impl Compositor for Scroll {
     }
 }
 
-/// `scrollmsg -r -t subscribe '["output"]'`, restarted with a backoff; every line is an event, every
+/// `scrollmsg -m -r -t subscribe '["output"]'` (`-m`: without it the client exits after the FIRST event, found live on the
+/// laptop 2026-11-10 as a restart after every output change), restarted with a backoff; every line is an event, every
 /// restart one more (what happened while it was gone is caught by one re-read).
 pub fn spawn_output_events(
     bin: String,
@@ -91,7 +92,7 @@ pub fn spawn_output_events(
         loop {
             let began = Instant::now();
             match Command::new(&bin)
-                .args(["-r", "-t", "subscribe", "[\"output\"]"])
+                .args(["-m", "-r", "-t", "subscribe", "[\"output\"]"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -294,7 +295,7 @@ mod tests {
 
     #[test]
     fn output_events_become_events_and_a_restart_one_more() {
-        let (_d, bin, _l) = script("sub", "echo '[{\"success\": true}]'\necho '{\"change\":\"unspecified\",\"current\":{}}'\necho '{\"change\":\"unspecified\"}'");
+        let (_d, bin, _l) = script("sub", "[ \"$*\" = '-m -r -t subscribe [\"output\"]' ] || exit 9\necho '[{\"success\": true}]'\necho '{\"change\":\"unspecified\",\"current\":{}}'\necho '{\"change\":\"unspecified\"}'");
         let (tx, rx) = mpsc::channel();
         let _h = spawn_output_events(
             bin,
