@@ -190,6 +190,10 @@ impl Publisher for DbusPublisher {
         }
     }
 
+    fn evidence(&mut self, display: &str, cause: &str) {
+        self.update(display, |i| i.cause = cause.to_string());
+    }
+
     fn pinned(&mut self, display: &str, on: bool) {
         eprintln!(
             "ckvm: {display}: the output is {} by the human",

@@ -45,6 +45,8 @@ pub enum Msg {
 pub trait Publisher {
     fn log(&mut self, display: &str, msg: &str);
     fn verdict(&mut self, display: &str, state: Verdict, cause: &str);
+    /// The evidence behind an unchanged verdict changed: for `Explain` only, no signal.
+    fn evidence(&mut self, display: &str, cause: &str);
     fn pinned(&mut self, display: &str, on: bool);
 }
 
@@ -88,6 +90,7 @@ fn deliver(id: &str, fx: Vec<Effect>, publisher: &mut dyn Publisher) {
         match e {
             Effect::Log(m) => publisher.log(id, &m),
             Effect::Verdict { state, cause } => publisher.verdict(id, state, &cause),
+            Effect::Evidence(cause) => publisher.evidence(id, &cause),
         }
     }
 }
@@ -219,6 +222,9 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("verdict {}: {c}", s.as_str()));
+        }
+        fn evidence(&mut self, _d: &str, c: &str) {
+            self.0.lock().unwrap().push(format!("evidence: {c}"));
         }
         fn pinned(&mut self, _d: &str, on: bool) {
             self.0.lock().unwrap().push(format!("pinned {on}"));

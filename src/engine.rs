@@ -80,7 +80,13 @@ impl Verdict {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     Log(String),
-    Verdict { state: Verdict, cause: String },
+    Verdict {
+        state: Verdict,
+        cause: String,
+    },
+    /// The verdict is unchanged but the evidence behind it is not (a fresh reading replaced a startup guess): `Explain` follows
+    /// it, no signal is sent.
+    Evidence(String),
 }
 
 pub struct Env<'a> {
@@ -112,6 +118,7 @@ pub struct Displays {
     dry_owned: bool,
     pinned_on: bool,
     last_verdict: Option<Verdict>,
+    last_cause: String,
     last_note: Option<String>,
     fx: Vec<Effect>,
 }
@@ -126,6 +133,7 @@ impl Displays {
             dry_owned: false,
             pinned_on: false,
             last_verdict: None,
+            last_cause: String::new(),
             last_note: None,
             fx: Vec::new(),
         }
@@ -187,7 +195,11 @@ impl Displays {
     fn conclude(&mut self, v: Verdict, cause: String) {
         if self.last_verdict != Some(v) {
             self.last_verdict = Some(v);
+            self.last_cause.clone_from(&cause);
             self.fx.push(Effect::Verdict { state: v, cause });
+        } else if self.last_cause != cause {
+            self.last_cause.clone_from(&cause);
+            self.fx.push(Effect::Evidence(cause));
         }
     }
 
@@ -900,6 +912,27 @@ mod tests {
         let fx = d.check(&env(3000));
         assert_eq!(Rig::verdicts(&fx), vec![Verdict::Here]);
         assert!(!m.0.get());
+    }
+
+    // the evidence behind an unchanged verdict follows the latest reading, silently
+    #[test]
+    fn the_cause_follows_the_latest_evidence_without_a_new_verdict() {
+        let mut r = Rig::new(&[Unreadable, Input(OWN), Input(OWN)]);
+        r.dock.0.set(true);
+        let a = r.check(0);
+        assert_eq!(Rig::verdicts(&a), vec![Verdict::Here]);
+        let b = r.check(1000);
+        assert!(Rig::verdicts(&b).is_empty(), "same verdict: no signal");
+        assert!(
+            b.iter()
+                .any(|e| matches!(e, Effect::Evidence(c) if c.contains("shows input 0x1b"))),
+            "{b:?}"
+        );
+        let c = r.check(2000);
+        assert!(
+            c.iter().all(|e| !matches!(e, Effect::Evidence(_))),
+            "the same evidence twice: nothing"
+        );
     }
 
     // verdicts are published on change only
