@@ -105,6 +105,13 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
+            let state_dir = match cfg.resolved_state_dir() {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("ckvm: {}: {e}", path.display());
+                    return ExitCode::from(2);
+                }
+            };
             let (tx, rx) = mpsc::channel::<Msg>();
             let mut drivers = Vec::new();
             for d in &cfg.displays {

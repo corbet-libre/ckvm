@@ -124,7 +124,29 @@ impl DisplayCfg {
     }
 }
 
+/// `state_dir` may start with `$XDG_RUNTIME_DIR` (a unit's runtime directory is not known when the
+/// configuration is generated).
+pub fn expand_state_dir(raw: &str, runtime_dir: Option<&str>) -> Result<String, ConfigError> {
+    match raw.strip_prefix("$XDG_RUNTIME_DIR") {
+        None => Ok(raw.to_string()),
+        Some(rest) => match runtime_dir {
+            Some(rt) if !rt.is_empty() => Ok(format!("{rt}{rest}")),
+            _ => Err(ConfigError::Invalid(
+                "state_dir uses $XDG_RUNTIME_DIR, which is not set".into(),
+            )),
+        },
+    }
+}
+
 impl Config {
+    /// The marker directory with `$XDG_RUNTIME_DIR` resolved from the environment.
+    pub fn resolved_state_dir(&self) -> Result<String, ConfigError> {
+        expand_state_dir(
+            &self.state_dir,
+            std::env::var("XDG_RUNTIME_DIR").ok().as_deref(),
+        )
+    }
+
     pub fn parse(text: &str) -> Result<Config, ConfigError> {
         let cfg: Config = serde_json::from_str(text).map_err(ConfigError::Parse)?;
         cfg.validate()?;
@@ -219,6 +241,20 @@ mod tests {
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_state_dir_may_name_the_runtime_directory() {
+        assert_eq!(
+            expand_state_dir("$XDG_RUNTIME_DIR/ckvm", Some("/run/user/1000")).unwrap(),
+            "/run/user/1000/ckvm"
+        );
+        assert_eq!(expand_state_dir("/var/lib/x", None).unwrap(), "/var/lib/x");
+        assert!(
+            expand_state_dir("$XDG_RUNTIME_DIR/ckvm", None).is_err(),
+            "unset: an error, never a path under /"
+        );
+        assert!(expand_state_dir("$XDG_RUNTIME_DIR/ckvm", Some("")).is_err());
     }
 
     #[test]

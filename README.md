@@ -47,7 +47,7 @@ only timers are the two one-shot deadlines (the confirmation, the give-up). If c
 {
   "scrollmsg": "scrollmsg",
   "udevadm": "udevadm",
-  "state_dir": "/run/user/1000/ckvm",
+  "state_dir": "$XDG_RUNTIME_DIR/ckvm",
   "displays": [
     {
       "id": "dell-u4323qe",
@@ -60,6 +60,7 @@ only timers are the two one-shot deadlines (the confirmation, the give-up). If c
 }
 ```
 
+`state_dir` (where the "output is held off by this daemon" markers live; a tmpfs) may start with `$XDG_RUNTIME_DIR`.
 `foreign_inputs` are the monitor inputs that mean "another machine" (`0x12` and `18` are one code). Omit `output` for a
 machine that must never act on the display.
 
