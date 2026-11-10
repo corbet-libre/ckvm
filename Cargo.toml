@@ -1,0 +1,20 @@
+[package]
+name = "ckvm"
+version = "0.1.0"
+edition = "2021"
+license = "FSL-1.1-ALv2"
+description = "Device ownership per category (displays first): which physical machine has the device, and the actions that follow (desk suite, layer 2)"
+repository = "https://git.corbet.ch/corbet-fsl/ckvm"
+
+[lib]
+name = "ckvm"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ckvm"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zbus = { version = "5", features = ["blocking-api"] }

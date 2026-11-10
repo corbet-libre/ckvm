@@ -1,0 +1,195 @@
+//! `ckvm daemon | verdicts | explain <device> | pin <device> on|auto`, configured by `--config PATH` or
+//! `$CKVM_CONFIG` (default `$XDG_CONFIG_HOME/ckvm/config.json`, then `/etc/ckvm/config.json`).
+//! `--dry-run` (daemon): read everything, log what would change, change nothing.
+#![forbid(unsafe_code)]
+
+use ckvm::cddc::{spawn_signals, CddcClient};
+use ckvm::config::Config;
+use ckvm::dbus::{DbusPublisher, NAME, PATH};
+use ckvm::dock::{parse_usb_id, spawn_udev, Backoff, SysfsDock};
+use ckvm::engine::{Compositor, Displays, Rules};
+use ckvm::scroll::{spawn_output_events, Scroll};
+use ckvm::service::{run, Driver, FileMarker, Msg, Settings};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::mpsc;
+use std::time::Duration;
+
+fn usage() -> ExitCode {
+    eprintln!("usage: ckvm [--config PATH] [--dry-run] daemon | verdicts | explain <device> | pin <device> on|auto");
+    ExitCode::from(2)
+}
+
+fn config_path(explicit: Option<String>) -> PathBuf {
+    if let Some(p) = explicit.or_else(|| std::env::var("CKVM_CONFIG").ok()) {
+        return PathBuf::from(p);
+    }
+    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    {
+        let p = dir.join("ckvm/config.json");
+        if p.exists() {
+            return p;
+        }
+    }
+    PathBuf::from("/etc/ckvm/config.json")
+}
+
+fn client() -> zbus::Result<zbus::blocking::Proxy<'static>> {
+    let conn = zbus::blocking::Connection::session()?;
+    zbus::blocking::Proxy::new(&conn, NAME, PATH, NAME)
+}
+
+fn main() -> ExitCode {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut explicit = None;
+    let mut dry_run = false;
+    loop {
+        match args.first().map(String::as_str) {
+            Some("--config") if args.len() >= 2 => {
+                explicit = Some(args[1].clone());
+                args.drain(..2);
+            }
+            Some("--dry-run") => {
+                dry_run = true;
+                args.remove(0);
+            }
+            _ => break,
+        }
+    }
+    let Some(cmd) = args.first().cloned() else {
+        return usage();
+    };
+    match cmd.as_str() {
+        "verdicts" | "explain" | "pin" => {
+            let proxy = match client() {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("ckvm: no session bus: {e}");
+                    return ExitCode::from(1);
+                }
+            };
+            let result = match (cmd.as_str(), args.get(1), args.get(2)) {
+                ("verdicts", None, _) => proxy
+                    .call::<_, _, Vec<(String, String, String)>>("Verdicts", &())
+                    .map(|v| {
+                        for (cat, dev, state) in v {
+                            println!(
+                                r#"{{"category":{cat:?},"device":{dev:?},"state":{state:?}}}"#
+                            );
+                        }
+                    }),
+                ("explain", Some(dev), None) => proxy
+                    .call::<_, _, String>("Explain", &(dev.as_str(),))
+                    .map(|s| println!("{s}")),
+                ("pin", Some(dev), Some(mode)) => {
+                    proxy.call::<_, _, ()>("Pin", &(dev.as_str(), mode.as_str()))
+                }
+                _ => return usage(),
+            };
+            match result {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("ckvm: {e}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "daemon" => {
+            let path = config_path(explicit);
+            let cfg = match Config::load(&path) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("ckvm: {}: {e}", path.display());
+                    return ExitCode::from(2);
+                }
+            };
+            let (tx, rx) = mpsc::channel::<Msg>();
+            let mut drivers = Vec::new();
+            for d in &cfg.displays {
+                let sensor = match CddcClient::connect(&d.cddc_display) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        eprintln!("ckvm: cannot reach the session bus: {e}");
+                        return ExitCode::from(1);
+                    }
+                };
+                let ids: Vec<(u16, u16)> =
+                    d.dock_usb.iter().filter_map(|i| parse_usb_id(i)).collect();
+                drivers.push(Driver {
+                    id: d.id.clone(),
+                    engine: Displays::new(Rules {
+                        foreign: d.foreign(),
+                        confirm: d.confirm(),
+                        giveup: d.giveup(),
+                        hold: d.hold(),
+                        dry_run,
+                    }),
+                    sensor: Box::new(sensor),
+                    comp: d.output.clone().map(|identity| {
+                        Box::new(Scroll {
+                            bin: cfg.scrollmsg.clone(),
+                            identity,
+                        }) as Box<dyn Compositor>
+                    }),
+                    dock: Box::new(SysfsDock {
+                        root: PathBuf::from("/sys/bus/usb/devices"),
+                        ids,
+                    }),
+                    marker: Box::new(FileMarker(
+                        PathBuf::from(&cfg.state_dir).join(format!("{}.owned", d.id)),
+                    )),
+                });
+            }
+            let names: Vec<String> = cfg.displays.iter().map(|d| d.id.clone()).collect();
+            let mut publisher = match DbusPublisher::serve(tx.clone(), &names) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("ckvm: cannot serve {NAME} on the session bus: {e}");
+                    return ExitCode::from(1);
+                }
+            };
+            let dock_ids: Vec<(u16, u16)> = cfg
+                .displays
+                .iter()
+                .flat_map(|d| d.dock_usb.iter().filter_map(|i| parse_usb_id(i)))
+                .collect();
+            if !dock_ids.is_empty() {
+                let _ = spawn_udev(
+                    cfg.udevadm.clone(),
+                    dock_ids,
+                    tx.clone(),
+                    Backoff::default(),
+                );
+            }
+            for d in &cfg.displays {
+                let _ = spawn_signals(d.cddc_display.clone(), tx.clone());
+            }
+            if cfg.displays.iter().any(|d| d.output.is_some()) {
+                let _ = spawn_output_events(
+                    cfg.scrollmsg.clone(),
+                    tx.clone(),
+                    Duration::from_secs(1),
+                    Duration::from_secs(30),
+                );
+            }
+            eprintln!(
+                "ckvm: {} display(s){}, on events only",
+                cfg.displays.len(),
+                if dry_run {
+                    " (dry run: nothing is changed)"
+                } else {
+                    ""
+                }
+            );
+            let settings = Settings {
+                debounce: Duration::from_millis(cfg.debounce_ms),
+                settle: Duration::from_millis(cfg.settle_ms),
+            };
+            run(rx, &mut drivers, &mut publisher, settings);
+            ExitCode::SUCCESS
+        }
+        _ => usage(),
+    }
+}

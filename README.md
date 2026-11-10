@@ -1,0 +1,80 @@
+# ckvm
+
+Which physical machine has a device, decided from **this machine's own sensors only**, and the actions that follow.
+Layer 2 of a small desk suite (cddc senses, ckvm decides who has what, cwhr decides where the human is, cdsk knows the
+location). Nothing here talks to another machine.
+
+The **displays** category is first: when a shared monitor (one with its own KVM) shows another machine, ckvm takes this
+machine's compositor output for it away, so workspaces and the keyboard focus do not sit on a screen nobody looks at; when
+the monitor shows this machine again, it puts the output back. It replaces the polling script this was before.
+
+```console
+$ cargo build && cargo test
+$ ckvm --config config.json daemon        # D-Bus: ch.corbet.Ckvm1 on the session bus
+$ ckvm verdicts
+{"category":"displays","device":"dell-u4323qe","state":"here"}
+$ ckvm explain dell-u4323qe
+$ ckvm pin dell-u4323qe on                # the human always wins: keep the output on, whatever the evidence says
+$ ckvm pin dell-u4323qe auto
+```
+
+## Rules (the displays driver)
+
+* The output is disabled only on a **positive foreign reading**, confirmed by a second reading after a delay (a KVM can
+  answer with the new input a moment before the old signal is gone), with **another output active**, and never when it
+  is the only one.
+* The monitor shows this machine (any input that is not foreign) and the output is off: it is switched on, whoever
+  switched it off. A marker (a file in a tmpfs directory) says the output is held off by this daemon.
+* An **unreadable** monitor changes nothing. While the output is held off and the monitor cannot be read, the dock's USB
+  devices reappearing on this machine (the KVM moves the hub together with the video input) switch it on; otherwise a
+  one-shot give-up deadline does, and the output is not disabled again for a hold period (bounded flapping, never a
+  stuck dark screen).
+* A **pin** keeps the output on and wins over every rule.
+* With no `output` configured (the actuator is `none`) the driver only publishes verdicts and never sends a command.
+* The output is addressed by **identity** (`make model serial`), as ONE argument: `scrollmsg 'output "Dell Inc. DELL U4323QE DPMH1P3" disable'`.
+
+## Events, never an interval
+
+An evaluation happens on: a change published by cddc (`InputChanged`), a usb add/remove of the declared dock (udev), a
+compositor output event (a `reload` re-applies every output block and would re-enable an output we hold off: the event
+repairs it), and start. A burst of events is one evaluation (debounce 700 ms, never later than 3 s after its first). The
+only timers are the two one-shot deadlines (the confirmation, the give-up). If cddc is not running a reading is simply
+"unreadable", and when cddc starts its first announcement makes ckvm look again.
+
+## Configuration
+
+```json
+{
+  "scrollmsg": "scrollmsg",
+  "udevadm": "udevadm",
+  "state_dir": "/run/user/1000/ckvm",
+  "displays": [
+    {
+      "id": "dell-u4323qe",
+      "cddc_display": "dell-u4323qe",
+      "output": "Dell Inc. DELL U4323QE DPMH1P3",
+      "foreign_inputs": ["0x11", "0x12"],
+      "dock_usb": ["17e9:6000"]
+    }
+  ]
+}
+```
+
+`foreign_inputs` are the monitor inputs that mean "another machine" (`0x12` and `18` are one code). Omit `output` for a
+machine that must never act on the display.
+
+## Bus interface (`ch.corbet.Ckvm1`, `/ch/corbet/Ckvm1`)
+
+| member | |
+|---|---|
+| `Verdicts() -> a(sss)` | category, device, state: `here`, `elsewhere` or `unknown` (about this machine only) |
+| `Explain(s device) -> s` | the last cause, and whether the human pinned it |
+| `Pin(s device, s mode)` | `on` or `auto` |
+| signal `VerdictChanged(s category, s device, s state, s cause)` | |
+
+## Safety
+
+`#![forbid(unsafe_code)]`; no network; the only commands it ever sends are `output "<identity>" enable|disable` to the
+compositor, and only under the rules above. `--dry-run` reads everything, logs what it would change and changes nothing.
+
+License: FSL-1.1-ALv2, see `LICENSE.md`.
