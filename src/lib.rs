@@ -7,6 +7,7 @@
 pub mod cddc;
 pub mod config;
 pub mod dbus;
+pub mod desk;
 pub mod dock;
 pub mod engine;
 pub mod scroll;

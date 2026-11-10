@@ -50,6 +50,26 @@ pub trait Publisher {
     fn pinned(&mut self, display: &str, on: bool);
 }
 
+/// Every effect to every publisher, in order (the bus and the desk socket).
+pub struct Fanout(pub Vec<Box<dyn Publisher>>);
+
+impl Publisher for Fanout {
+    fn log(&mut self, display: &str, msg: &str) {
+        self.0.iter_mut().for_each(|p| p.log(display, msg));
+    }
+    fn verdict(&mut self, display: &str, state: Verdict, cause: &str) {
+        self.0
+            .iter_mut()
+            .for_each(|p| p.verdict(display, state, cause));
+    }
+    fn evidence(&mut self, display: &str, cause: &str) {
+        self.0.iter_mut().for_each(|p| p.evidence(display, cause));
+    }
+    fn pinned(&mut self, display: &str, on: bool) {
+        self.0.iter_mut().for_each(|p| p.pinned(display, on));
+    }
+}
+
 pub struct Driver {
     pub id: String,
     pub engine: Displays,

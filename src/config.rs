@@ -84,6 +84,10 @@ pub struct Config {
     pub debounce_ms: u64,
     #[serde(default = "d_settle")]
     pub settle_ms: u64,
+    /// Serve the desk socket here (an absolute path in a directory shared with the container that reads it): the one crossing
+    /// of the suite, inside one physical machine (`desk` module). Absent: no socket.
+    #[serde(default)]
+    pub desk_socket: Option<String>,
     pub displays: Vec<DisplayCfg>,
 }
 

@@ -5,11 +5,12 @@
 
 use ckvm::cddc::{spawn_signals, CddcClient};
 use ckvm::config::Config;
-use ckvm::dbus::{DbusPublisher, NAME, PATH};
+use ckvm::dbus::{DbusPublisher, CATEGORY, NAME, PATH};
+use ckvm::desk::{default_socket, follow, DeskSocket, Event, Msg as DeskMsg};
 use ckvm::dock::{parse_usb_id, spawn_udev, Backoff, SysfsDock};
 use ckvm::engine::{Compositor, Displays, Rules};
 use ckvm::scroll::{spawn_output_events, Scroll};
-use ckvm::service::{run, Driver, FileMarker, Msg, Settings};
+use ckvm::service::{run, Driver, Fanout, FileMarker, Msg, Publisher, Settings};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc;
@@ -17,6 +18,7 @@ use std::time::Duration;
 
 fn usage() -> ExitCode {
     eprintln!("usage: ckvm [--config PATH] [--dry-run] daemon | verdicts | explain <device> | pin <device> on|auto");
+    eprintln!("       ckvm desk [--socket PATH] [--once]   (follow the desk socket another daemon serves)");
     ExitCode::from(2)
 }
 
@@ -39,6 +41,57 @@ fn config_path(explicit: Option<String>) -> PathBuf {
 fn client() -> zbus::Result<zbus::blocking::Proxy<'static>> {
     let conn = zbus::blocking::Connection::session()?;
     zbus::blocking::Proxy::new(&conn, NAME, PATH, NAME)
+}
+
+/// `ckvm desk [--socket PATH] [--once]`: print the stream of the desk socket as JSON lines (the wire format; a loss is
+/// `{"t":"lost"}`), reconnecting with a bounded backoff. `--once`: the first snapshot, then exit.
+fn desk_command(args: &[String]) -> ExitCode {
+    let mut socket = None;
+    let mut once = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--socket" => match it.next() {
+                Some(p) => socket = Some(PathBuf::from(p)),
+                None => return usage(),
+            },
+            "--once" => once = true,
+            _ => return usage(),
+        }
+    }
+    let Some(path) = socket.or_else(default_socket) else {
+        eprintln!("ckvm: no socket path (set --socket, XDG_STATE_HOME or HOME)");
+        return ExitCode::from(2);
+    };
+    if once {
+        return match ckvm::desk::snapshot_once(&path, Duration::from_secs(5)) {
+            Ok(Some(verdicts)) => {
+                println!(
+                    "{}",
+                    serde_json::to_string(&DeskMsg::Snapshot { verdicts }).unwrap_or_default()
+                );
+                ExitCode::SUCCESS
+            }
+            Ok(None) => {
+                eprintln!("ckvm: {}: no snapshot arrived", path.display());
+                ExitCode::from(1)
+            }
+            Err(e) => {
+                eprintln!("ckvm: {}: {e}", path.display());
+                ExitCode::from(1)
+            }
+        };
+    }
+    follow(&path, &ckvm::dock::Backoff::default(), |ev| {
+        let out = match ev {
+            Event::Snapshot(verdicts) => serde_json::to_string(&DeskMsg::Snapshot { verdicts }),
+            Event::Verdict(e) => serde_json::to_string(&DeskMsg::Verdict(e)),
+            Event::Lost => Ok(r#"{"t":"lost"}"#.to_string()),
+        };
+        println!("{}", out.unwrap_or_default());
+        true
+    });
+    ExitCode::SUCCESS
 }
 
 fn main() -> ExitCode {
@@ -96,6 +149,7 @@ fn main() -> ExitCode {
                 }
             }
         }
+        "desk" => desk_command(&args[1..]),
         "daemon" => {
             let path = config_path(explicit);
             let cfg = match Config::load(&path) {
@@ -150,13 +204,26 @@ fn main() -> ExitCode {
                 });
             }
             let names: Vec<String> = cfg.displays.iter().map(|d| d.id.clone()).collect();
-            let mut publisher = match DbusPublisher::serve(tx.clone(), &names) {
+            let dbus = match DbusPublisher::serve(tx.clone(), &names) {
                 Ok(p) => p,
                 Err(e) => {
                     eprintln!("ckvm: cannot serve {NAME} on the session bus: {e}");
                     return ExitCode::from(1);
                 }
             };
+            let mut sinks: Vec<Box<dyn Publisher>> = vec![Box::new(dbus)];
+            // The desk socket is best effort: without it a reader sees the connection drop = unknown = present, the
+            // suite's fail-safe, so a path that cannot be served must not take the verdicts on the bus down.
+            if let Some(path) = &cfg.desk_socket {
+                match DeskSocket::serve(std::path::Path::new(path), CATEGORY, &names) {
+                    Ok(d) => {
+                        eprintln!("ckvm: serving the desk socket {path}");
+                        sinks.push(Box::new(d));
+                    }
+                    Err(e) => eprintln!("ckvm: cannot serve the desk socket {path}: {e}"),
+                }
+            }
+            let mut publisher = Fanout(sinks);
             let dock_ids: Vec<(u16, u16)> = cfg
                 .displays
                 .iter()

@@ -61,6 +61,7 @@ only timers are the two one-shot deadlines (the confirmation, the give-up). If c
 ```
 
 `state_dir` (where the "output is held off by this daemon" markers live; a tmpfs) may start with `$XDG_RUNTIME_DIR`.
+`desk_socket` (optional, an absolute path) serves the desk socket, see below.
 `foreign_inputs` are the monitor inputs that mean "another machine" (`0x12` and `18` are one code). Omit `output` for a
 machine that must never act on the display.
 
@@ -72,6 +73,25 @@ machine that must never act on the display.
 | `Explain(s device) -> s` | the last cause, and whether the human pinned it |
 | `Pin(s device, s mode)` | `on` or `auto` |
 | signal `VerdictChanged(s category, s device, s state, s cause)` | |
+
+## The desk socket (`desk_socket`, `ckvm desk`)
+
+The one crossing of the suite, inside ONE physical machine: a container gets no kernel uevents and no i2c nodes, so it
+cannot sense the monitor's KVM itself, but the machine it lives on can. That machine's ckvm serves a Unix socket in a
+directory both share (directory 0700, socket 0600, created by the daemon); a reader in the container follows it. No
+network, no TLS. The wire is one JSON object per line, server to client only (the server never reads, so nothing a
+client sends changes anything):
+
+```
+{"t":"snapshot","verdicts":[{"category":"displays","device":"dell-u4323qe","state":"here","cause":"..."}]}   on connect
+{"t":"verdict","category":"displays","device":"dell-u4323qe","state":"elsewhere","cause":"..."}             every change
+```
+
+A connection that drops means "the sensor is gone": a reader must treat every device as `unknown` = present.
+`ckvm::desk::follow` does that for library users (a `Lost` event per loss, a bounded reconnect backoff, a reconnect re-reads
+the snapshot); the CLI `ckvm desk [--socket PATH] [--once]` prints the stream (`{"t":"lost"}` on a loss) and defaults
+to `$XDG_STATE_HOME/ckvm/desk.sock`, else `~/.local/state/ckvm/desk.sock`. At most 8 readers; a path that cannot be
+served is logged and the bus keeps working; a live socket of another daemon is never taken over.
 
 ## Safety
 

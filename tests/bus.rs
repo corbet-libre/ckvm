@@ -4,8 +4,10 @@
 
 use ckvm::cddc::{spawn_signals, CddcClient};
 use ckvm::dbus::{DbusPublisher, NAME, PATH};
+use ckvm::desk::{follow, DeskSocket, Event, State};
+use ckvm::dock::Backoff;
 use ckvm::engine::{CompError, Compositor, Displays, Dock, Marker, OutputsView, Rules, Target};
-use ckvm::service::{run, Driver, Msg, Settings};
+use ckvm::service::{run, Driver, Fanout, Msg, Publisher, Settings};
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -137,8 +139,15 @@ fn a_foreign_input_takes_the_output_away_and_the_own_input_gives_it_back() {
     let marker = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<Msg>();
     let (a2, c2, m2, tx2) = (active.clone(), cmds.clone(), marker.clone(), tx.clone());
+    let desk_dir = std::env::temp_dir().join(format!("ckvm-bus-test-{}", std::process::id()));
+    let desk_sock = desk_dir.join("ckvm/desk.sock");
+    let sock2 = desk_sock.clone();
     let daemon = thread::spawn(move || {
-        let mut publisher = DbusPublisher::serve(tx2, &["dell".to_string()]).expect("serve");
+        // The bus face and the desk socket together, as the daemon composes them.
+        let dbus = DbusPublisher::serve(tx2, &["dell".to_string()]).expect("serve");
+        let desk = DeskSocket::serve(&sock2, "displays", &["dell".to_string()]).expect("desk");
+        let sinks: Vec<Box<dyn Publisher>> = vec![Box::new(dbus), Box::new(desk)];
+        let mut publisher = Fanout(sinks);
         let mut drivers = vec![Driver {
             id: "dell".into(),
             engine: Displays::new(Rules {
@@ -180,6 +189,40 @@ fn a_foreign_input_takes_the_output_away_and_the_own_input_gives_it_back() {
     wait_until("the start verdict (the display shows this machine)", || {
         verdict() == "here"
     });
+
+    // a reader of the desk socket (the archlxc container's side): the snapshot already says "here"
+    let (evtx, evrx) = mpsc::channel();
+    let follower_sock = desk_sock.clone();
+    let _follower = thread::spawn(move || {
+        follow(
+            &follower_sock,
+            &Backoff {
+                initial: Duration::from_millis(30),
+                max: Duration::from_millis(100),
+                healthy_after: Duration::from_secs(60),
+            },
+            |ev| evtx.send(ev).is_ok(),
+        );
+    });
+    let next_event = |what: &str| -> Event {
+        evrx.recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("no desk event: {what}"))
+    };
+    // the reader may start before the socket exists: skip losses until the snapshot
+    let snap = loop {
+        match next_event("snapshot") {
+            Event::Lost => continue,
+            e => break e,
+        }
+    };
+    match snap {
+        Event::Snapshot(v) => {
+            assert_eq!(v.len(), 1);
+            assert_eq!(v[0].device, "dell");
+            assert_eq!(v[0].state, State::Here);
+        }
+        e => panic!("expected the snapshot first, got {e:?}"),
+    }
     assert_eq!(
         proxy
             .call::<_, _, Vec<(String, String, String)>>("Verdicts", &())
@@ -195,6 +238,10 @@ fn a_foreign_input_takes_the_output_away_and_the_own_input_gives_it_back() {
     *value.lock().unwrap() = Some(0x12);
     announce(0x12);
     wait_until("elsewhere", || verdict() == "elsewhere");
+    match next_event("the delta for elsewhere") {
+        Event::Verdict(e) => assert_eq!((e.device.as_str(), e.state), ("dell", State::Elsewhere)),
+        e => panic!("{e:?}"),
+    }
     wait_until("the output disabled", || !active.load(Ordering::SeqCst));
     assert_eq!(*cmds.lock().unwrap(), vec![false]);
     assert!(marker.load(Ordering::SeqCst));
@@ -203,6 +250,10 @@ fn a_foreign_input_takes_the_output_away_and_the_own_input_gives_it_back() {
     *value.lock().unwrap() = Some(0x1b);
     announce(0x1b);
     wait_until("here again", || verdict() == "here");
+    match next_event("the delta for here") {
+        Event::Verdict(e) => assert_eq!((e.device.as_str(), e.state), ("dell", State::Here)),
+        e => panic!("{e:?}"),
+    }
     wait_until("the output enabled", || active.load(Ordering::SeqCst));
     assert_eq!(*cmds.lock().unwrap(), vec![false, true]);
 
@@ -234,4 +285,5 @@ fn a_foreign_input_takes_the_output_away_and_the_own_input_gives_it_back() {
     daemon.join().unwrap();
     let _ = bus.kill();
     let _ = bus.wait();
+    let _ = std::fs::remove_dir_all(&desk_dir);
 }
