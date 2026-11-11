@@ -10,5 +10,6 @@ pub mod dbus;
 pub mod desk;
 pub mod dock;
 pub mod engine;
+pub mod location;
 pub mod scroll;
 pub mod service;

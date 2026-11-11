@@ -46,6 +46,34 @@ repairs it), and start. A burst of events is one evaluation (debounce 700 ms, ne
 only timers are the two one-shot deadlines (the confirmation, the give-up). If cddc is not running a reading is simply
 "unreadable", and when cddc starts its first announcement makes ckvm look again.
 
+## Locations (cdsk, first form: declared data and one rule)
+
+A **location** is where this machine is, recognised by a recipe in the configuration (`locations`): several named pieces of
+evidence, each a conjunction of facts the machine can sense, and a quorum `need`. The home desk is 2 of 3 of {the dock's USB
+hub, the Dell's EDID, the home network = SSID **and** the gateway's hardware address}.
+
+```json
+{"id":"home-desk","need":2,"evidence":[
+  {"name":"dock","usb":["17e9:6000"]},
+  {"name":"screen","display":"Dell Inc. DELL U4323QE DPMH1P3"},
+  {"name":"network","ssid":"CORBET","gateway_mac":"1c:ed:6f:82:14:65"}]}
+```
+
+* `here` when `need` pieces match; `elsewhere` only when `need` is out of reach even if every unknown matched; else `unknown`. A
+  fact nobody could read is unknown, never "no": a missing sensor cannot move a machine out of its location, and one matching
+  sensor is a hint, never a move.
+* **Never an IP.** The recipe has no field for an address (unknown keys are refused, a `gateway_mac` that is not a hardware
+  address is refused at load): the home IP changes daily. An access point that broadcasts the home name behind another router is
+  not the home network (the SSID alone is a name anyone can broadcast).
+* A gateway not resolved yet is unknown (every new connection starts that way); not being on Wi-Fi is a reading, and it is a no.
+* Today this is **data and the rule only**: `ckvm locate` evaluates the declared locations against facts given on the command line
+  (a class you do not name is unknown, `none` names it empty), no sensor, no daemon, no bus category yet.
+
+```console
+$ ckvm locate --usb 17e9:6000 --display "Dell Inc. DELL U4323QE DPMH1P3" --ssid CORBET --gateway-mac 1C:ED:6F:82:14:65
+{"location":"home-desk","state":"here","need":2,"yes":["dock","screen","network"],"no":[],"unknown":[],"evidence":[...]}
+```
+
 ## Configuration
 
 ```json

@@ -89,6 +89,10 @@ pub struct Config {
     #[serde(default)]
     pub desk_socket: Option<String>,
     pub displays: Vec<DisplayCfg>,
+    /// The places this machine can be at and how each is recognised (cdsk's data, `location` module). Declared data only
+    /// today: `ckvm locate` evaluates it; no daemon reads it yet.
+    #[serde(default)]
+    pub locations: Vec<crate::location::LocationCfg>,
 }
 
 #[derive(Debug)]
@@ -200,6 +204,7 @@ impl Config {
                 }
             }
         }
+        crate::location::validate(&self.locations).map_err(ConfigError::Invalid)?;
         Ok(())
     }
 }
@@ -259,6 +264,27 @@ mod tests {
             "unset: an error, never a path under /"
         );
         assert!(expand_state_dir("$XDG_RUNTIME_DIR/ckvm", Some("")).is_err());
+    }
+
+    #[test]
+    fn locations_are_optional_validated_data() {
+        let c = Config::parse(GOOD).unwrap();
+        assert!(c.locations.is_empty());
+        let with = GOOD.replace(
+            r#""displays""#,
+            r#""locations":[{"id":"home","need":1,"evidence":[{"name":"dock","usb":["17e9:6000"]}]}],"displays""#,
+        );
+        assert_eq!(Config::parse(&with).unwrap().locations.len(), 1);
+        for bad in [
+            r#""locations":[{"id":"home","need":0,"evidence":[{"name":"dock","usb":["17e9:6000"]}]}],"displays""#,
+            r#""locations":[{"id":"home","need":1,"evidence":[{"name":"net","gateway_mac":"192.168.42.127"}]}],"displays""#,
+            r#""locations":[{"id":"home","need":1,"evidence":[{"name":"net","ssid":"s","gateway_ip":"192.168.42.127"}]}],"displays""#,
+        ] {
+            assert!(
+                Config::parse(&GOOD.replace(r#""displays""#, bad)).is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

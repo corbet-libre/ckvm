@@ -1,4 +1,4 @@
-//! `ckvm daemon | verdicts | explain <device> | pin <device> on|auto`, configured by `--config PATH` or
+//! `ckvm daemon | verdicts | explain <device> | pin <device> on|auto | locate ...`, configured by `--config PATH` or
 //! `$CKVM_CONFIG` (default `$XDG_CONFIG_HOME/ckvm/config.json`, then `/etc/ckvm/config.json`).
 //! `--dry-run` (daemon): read everything, log what would change, change nothing.
 #![forbid(unsafe_code)]
@@ -18,6 +18,8 @@ use std::time::Duration;
 
 fn usage() -> ExitCode {
     eprintln!("usage: ckvm [--config PATH] [--dry-run] daemon | verdicts | explain <device> | pin <device> on|auto");
+    eprintln!("       ckvm [--config PATH] locate [--usb ID|none]... [--display IDENTITY|none]... [--ssid NAME|none [--gateway-mac MAC]]");
+    eprintln!("            (what-if: is a machine with THESE facts at a declared location? a class you do not name is unknown)");
     eprintln!("       ckvm desk [--socket PATH] [--once]   (follow the desk socket another daemon serves)");
     ExitCode::from(2)
 }
@@ -94,6 +96,78 @@ fn desk_command(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// `ckvm locate ...`: evaluate the declared locations against facts given on the command line (a what-if for the data, no sensor
+/// and no daemon). A class not named is UNKNOWN; `none` names it empty. `--ssid` is what makes the network known, `--gateway-mac`
+/// alone says nothing and an omitted gateway is "not resolved yet".
+fn locate_command(cfg_path: PathBuf, args: &[String]) -> ExitCode {
+    use ckvm::location::{evaluate, Facts, Net};
+    let cfg = match Config::load(&cfg_path) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("ckvm: {}: {e}", cfg_path.display());
+            return ExitCode::from(2);
+        }
+    };
+    let (mut usb, mut displays): (Option<Vec<String>>, Option<Vec<String>>) = (None, None);
+    let (mut ssid, mut mac): (Option<Option<String>>, Option<String>) = (None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let Some(v) = it.next() else { return usage() };
+        match a.as_str() {
+            "--usb" => usb
+                .get_or_insert_with(Vec::new)
+                .extend((v != "none").then(|| v.clone())),
+            "--display" => displays
+                .get_or_insert_with(Vec::new)
+                .extend((v != "none").then(|| v.clone())),
+            "--ssid" => ssid = Some((v != "none").then(|| v.clone())),
+            "--gateway-mac" => mac = Some(v.clone()),
+            _ => return usage(),
+        }
+    }
+    if mac.is_some() && ssid.is_none() {
+        eprintln!("ckvm: --gateway-mac needs --ssid (name the network, or say --ssid none)");
+        return ExitCode::from(2);
+    }
+    let facts = Facts {
+        usb: usb.map(|v| {
+            v.iter()
+                .filter_map(|i| parse_usb_id(i).map(|(a, b)| format!("{a:04x}:{b:04x}")))
+                .collect()
+        }),
+        displays: displays.map(|v| v.into_iter().collect()),
+        network: ssid.map(|s| Net {
+            ssid: s,
+            gateway_mac: mac,
+        }),
+    };
+    if cfg.locations.is_empty() {
+        eprintln!("ckvm: {}: no location is declared", cfg_path.display());
+        return ExitCode::from(1);
+    }
+    for l in &cfg.locations {
+        let out = evaluate(l, &facts);
+        let pick = |want: ckvm::location::Tri| -> Vec<&str> {
+            out.evidence
+                .iter()
+                .filter(|e| e.state == want)
+                .map(|e| e.name.as_str())
+                .collect()
+        };
+        let line = serde_json::json!({
+            "location": l.id,
+            "state": out.state.as_str(),
+            "need": l.need,
+            "yes": pick(ckvm::location::Tri::Yes),
+            "no": pick(ckvm::location::Tri::No),
+            "unknown": pick(ckvm::location::Tri::Unknown),
+            "evidence": out.evidence.iter().map(|e| serde_json::json!({"name": e.name, "state": e.state.as_str(), "why": e.why})).collect::<Vec<_>>(),
+        });
+        println!("{line}");
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut explicit = None;
@@ -150,6 +224,7 @@ fn main() -> ExitCode {
             }
         }
         "desk" => desk_command(&args[1..]),
+        "locate" => locate_command(config_path(explicit), &args[1..]),
         "daemon" => {
             let path = config_path(explicit);
             let cfg = match Config::load(&path) {
