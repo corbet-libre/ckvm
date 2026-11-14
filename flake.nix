@@ -14,8 +14,6 @@
           system:
           f (import nixpkgs {
             inherit system;
-            # FSL is "unfree" to nixpkgs: allow exactly this package.
-            config.allowUnfreePredicate = pkg: nixpkgs.lib.getName pkg == "ckvm";
           })
         );
       version = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).package.version;
@@ -35,12 +33,7 @@
           '';
           meta = {
             description = "ckvm, part of the desk suite";
-            license = {
-              fullName = "Functional Source License, Version 1.1, ALv2 Future License";
-              url = "https://fsl.software/FSL-1.1-ALv2.template.md";
-              free = false;
-              redistributable = true;
-            };
+            license = nixpkgs.lib.licenses.lgpl3Only;
             mainProgram = "ckvm";
           };
         };
