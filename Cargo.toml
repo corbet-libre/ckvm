@@ -2,7 +2,7 @@
 name = "ckvm"
 version = "0.1.7"
 edition = "2021"
-license = "FSL-1.1-ALv2"
+license = "LGPL-3.0-only WITH LGPL-3.0-linking-exception"
 description = "Device ownership per category (displays first): which physical machine has the device, and the actions that follow (desk suite, layer 2)"
 repository = "https://git.corbet.ch/corbet-fsl/ckvm"
 

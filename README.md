@@ -131,4 +131,4 @@ served is logged and the bus keeps working; a live socket of another daemon is n
 `#![forbid(unsafe_code)]`; no network; the only commands it ever sends are `output "<identity>" enable|disable` to the
 compositor, and only under the rules above. `--dry-run` reads everything, logs what it would change and changes nothing.
 
-License: FSL-1.1-ALv2, see `LICENSE.md`.
+License: LGPL-3.0-only WITH LGPL-3.0-linking-exception, see `LICENSE.md`.
