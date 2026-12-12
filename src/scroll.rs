@@ -42,12 +42,14 @@ pub fn parse_outputs(json: &str, identity: &str) -> Option<OutputsView> {
 
 impl Compositor for Scroll {
     fn outputs(&self) -> Result<OutputsView, CompError> {
-        let out = Command::new(&self.bin)
-            .args(["-t", "get_outputs", "-r"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .map_err(|_| CompError::Unreachable)?;
+        let out = crate::start(|| {
+            Command::new(&self.bin)
+                .args(["-t", "get_outputs", "-r"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+        })
+        .map_err(|_| CompError::Unreachable)?;
         if !out.status.success() {
             return Err(CompError::Unreachable);
         }
@@ -62,13 +64,15 @@ impl Compositor for Scroll {
             self.identity,
             if on { "enable" } else { "disable" }
         );
-        let status = Command::new(&self.bin)
-            .arg(cmd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|_| CompError::Unreachable)?;
+        let status = crate::start(|| {
+            Command::new(&self.bin)
+                .arg(cmd)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+        })
+        .map_err(|_| CompError::Unreachable)?;
         if status.success() {
             Ok(())
         } else {
@@ -91,13 +95,14 @@ pub fn spawn_output_events(
         let mut started_before = false;
         loop {
             let began = Instant::now();
-            match Command::new(&bin)
-                .args(["-m", "-r", "-t", "subscribe", "[\"output\"]"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-            {
+            match crate::start(|| {
+                Command::new(&bin)
+                    .args(["-m", "-r", "-t", "subscribe", "[\"output\"]"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+            }) {
                 Ok(mut child) => {
                     if started_before && tx.send(Msg::Event(Cause::SensorRestart)).is_err() {
                         return;
@@ -213,6 +218,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ckvm-test-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("scrollmsg");
+        let _alone = crate::fork_lock::alone();
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         let log = dir.join("cmds");

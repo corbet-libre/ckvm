@@ -406,6 +406,8 @@ mod tests {
 
     #[test]
     fn a_dropped_reader_does_not_stop_the_others() {
+        // counts on closed descriptors: no process may start (and inherit them) while it runs
+        let _alone = crate::fork_lock::alone();
         let d = Dir::new();
         let mut s = server(&d);
         let mut a = connect(&d);
@@ -474,6 +476,8 @@ mod tests {
 
     #[test]
     fn a_stale_socket_is_replaced_a_live_one_is_not() {
+        // counts on closed descriptors: no process may start (and inherit them) while it runs
+        let _alone = crate::fork_lock::alone();
         let d = Dir::new();
         let first = server(&d);
         // A live socket: a second daemon is refused and the first keeps serving.

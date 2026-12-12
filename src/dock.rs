@@ -152,13 +152,14 @@ pub fn spawn_udev(
         let mut started_before = false;
         loop {
             let began = Instant::now();
-            match Command::new(&bin)
-                .args(["monitor", "--udev", "--property", "--subsystem-match=usb"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-            {
+            match crate::start(|| {
+                Command::new(&bin)
+                    .args(["monitor", "--udev", "--property", "--subsystem-match=usb"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+            }) {
                 Ok(mut child) => {
                     if started_before && tx.send(Msg::Event(Cause::SensorRestart)).is_err() {
                         return;
@@ -277,12 +278,14 @@ UDEV  [100.3] remove   /devices/usb2/2-3 (usb)\nACTION=remove\nSUBSYSTEM=usb\nPR
         let _g = Dir(dir.clone());
         std::fs::create_dir_all(&dir).unwrap();
         let bin = dir.join("udevadm");
+        let alone = crate::fork_lock::alone();
         std::fs::write(
             &bin,
             format!("#!/bin/sh\nprintf '%s' '{}'\n", SAMPLE.replace('\'', "")),
         )
         .unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        drop(alone); // the script is closed; the monitor below may start
         let (tx, rx) = mpsc::channel();
         let _h = spawn_udev(
             bin.to_string_lossy().into_owned(),
