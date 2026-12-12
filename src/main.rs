@@ -21,6 +21,7 @@ fn usage() -> ExitCode {
     eprintln!("       ckvm [--config PATH] locate [--usb ID|none]... [--display IDENTITY|none]... [--ssid NAME|none [--gateway-mac MAC]]");
     eprintln!("            (what-if: is a machine with THESE facts at a declared location? a class you do not name is unknown)");
     eprintln!("       ckvm desk [--socket PATH] [--once]   (follow the desk socket another daemon serves)");
+    eprintln!("       ckvm --version");
     ExitCode::from(2)
 }
 
@@ -170,6 +171,10 @@ fn locate_command(cfg_path: PathBuf, args: &[String]) -> ExitCode {
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(args.first().map(String::as_str), Some("--version" | "-V")) {
+        println!("ckvm {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     let mut explicit = None;
     let mut dry_run = false;
     loop {

@@ -1,5 +1,9 @@
 # ckvm
 
+<!-- ccid:security:begin (rendered by ccid render; do not edit by hand) -->
+**Security and dependencies:** watched by Renovate (with OSV vulnerability alerts); an update is merged only when its tests pass. See the [security policy](SECURITY.md).
+<!-- ccid:security:end -->
+
 Which physical machine has a device, decided from **this machine's own sensors only**, and the actions that follow.
 Layer 2 of a small desk suite (cddc senses, ckvm decides who has what, cwhr decides where the human is, cdsk knows the
 location). Nothing here talks to another machine.
@@ -130,5 +134,11 @@ served is logged and the bus keeps working; a live socket of another daemon is n
 
 `#![forbid(unsafe_code)]`; no network; the only commands it ever sends are `output "<identity>" enable|disable` to the
 compositor, and only under the rules above. `--dry-run` reads everything, logs what it would change and changes nothing.
+
+## Releases
+
+Each release is one static Linux binary, `ckvm-v<version>-x86_64-unknown-linux-musl`, with a `SHA256SUMS` file, on the
+forge's release page. It needs no libraries at run time: download it, compare the checksum, and run it (`ckvm --version`
+names the release). A release is built from the tagged commit by `.ci/release-build.sh`, only when one is dispatched.
 
 License: LGPL-3.0-only WITH LGPL-3.0-linking-exception, see `LICENSE.md`.
